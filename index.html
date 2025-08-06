@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Visualizador de Modelo GLB</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            background-color: #000000;
+            overflow: hidden;
+            font-family: Arial, sans-serif;
+        }
+        
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        
+        #info {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: #ffffff;
+            font-size: 14px;
+            z-index: 100;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 10px;
+            border-radius: 5px;
+        }
+        
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #ffffff;
+            font-size: 18px;
+            z-index: 100;
+        }
+    </style>
+</head>
+<body>
+    <div id="loading">Cargando modelo...</div>
+    <div id="info">
+        <div>Controles:</div>
+        <div>• Acercar cursor al modelo: Rotación</div>
+        <div>• Scroll: Zoom</div>
+        <div>• Zona de influencia: Radio alrededor del modelo</div>
+    </div>
+    <div id="canvas-container"></div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.158.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.158.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // Variables globales
+        let scene, camera, renderer, controls;
+        let model;
+        let mouse = new THREE.Vector2();
+        let modelCenter = new THREE.Vector3();
+        let isNearModel = false;
+        let targetRotation = new THREE.Euler();
+        let currentRotation = new THREE.Euler();
+
+        // Función para inicializar la escena
+        function init() {
+            // Crear escena
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x000000);
+
+            // Crear cámara
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 0, 5);
+
+            // Crear renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+            // Controles de órbita (solo para zoom)
+            controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.enableRotate = false; // Deshabilitamos la rotación manual
+            controls.enablePan = false; // Deshabilitamos el pan
+
+            // Agregar luces
+            addLights();
+
+            // Cargar el modelo
+            loadModel();
+
+            // Manejar redimensionamiento de ventana
+            window.addEventListener('resize', onWindowResize, false);
+            
+            // Agregar event listeners para el mouse
+            window.addEventListener('mousemove', onMouseMove, false);
+        }
+
+        // Función para agregar luces
+        function addLights() {
+            // Luz ambiental
+            const ambientLight = new THREE.AmbientLight(0x404040, 0.6);
+            scene.add(ambientLight);
+
+            // Luz direccional principal
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 1);
+            directionalLight.position.set(10, 10, 5);
+            directionalLight.castShadow = true;
+            directionalLight.shadow.mapSize.width = 2048;
+            directionalLight.shadow.mapSize.height = 2048;
+            scene.add(directionalLight);
+
+            // Luz de relleno
+            const fillLight = new THREE.DirectionalLight(0xffffff, 0.3);
+            fillLight.position.set(-10, 0, -10);
+            scene.add(fillLight);
+
+            // Luz trasera
+            const backLight = new THREE.DirectionalLight(0xffffff, 0.2);
+            backLight.position.set(0, 0, -10);
+            scene.add(backLight);
+        }
+
+        // Función para cargar el modelo GLB
+        function loadModel() {
+            const loader = new GLTFLoader();
+            
+            loader.load(
+                './esfera.glb',
+                function (gltf) {
+                    model = gltf.scene;
+                    
+                    // ===== LOGGING DETALLADO DEL MODELO =====
+                    console.log('=== INFORMACIÓN COMPLETA DEL MODELO ===');
+                    console.log('Modelo GLB cargado:', gltf);
+                    console.log('Escena del modelo:', model);
+                    
+                    // Información básica
+                    console.log('\n--- INFORMACIÓN BÁSICA ---');
+                    console.log('Nombre:', model.name);
+                    console.log('Tipo:', model.type);
+                    console.log('UUID:', model.uuid);
+                    
+                    // Jerarquía de objetos
+                    console.log('\n--- JERARQUÍA DE OBJETOS ---');
+                    function logHierarchy(object, level = 0) {
+                        const indent = '  '.repeat(level);
+                        console.log(`${indent}${object.type}: "${object.name}" (${object.uuid})`);
+                        
+                        if (object.children.length > 0) {
+                            object.children.forEach(child => logHierarchy(child, level + 1));
+                        }
+                    }
+                    logHierarchy(model);
+                    
+                    // Meshes y materiales
+                    console.log('\n--- MESHES Y MATERIALES ---');
+                    model.traverse((child) => {
+                        if (child.isMesh) {
+                            console.log('Mesh encontrado:', {
+                                nombre: child.name,
+                                tipo: child.type,
+                                geometría: child.geometry,
+                                material: child.material,
+                                posición: child.position,
+                                rotación: child.rotation,
+                                escala: child.scale,
+                                visible: child.visible,
+                                castShadow: child.castShadow,
+                                receiveShadow: child.receiveShadow
+                            });
+                            
+                            if (child.material) {
+                                console.log('Material del mesh:', {
+                                    nombre: child.material.name,
+                                    tipo: child.material.type,
+                                    color: child.material.color,
+                                    map: child.material.map,
+                                    normalMap: child.material.normalMap,
+                                    roughness: child.material.roughness,
+                                    metalness: child.material.metalness,
+                                    transparent: child.material.transparent,
+                                    opacity: child.material.opacity
+                                });
+                            }
+                        }
+                    });
+                    
+                    // Animaciones
+                    console.log('\n--- ANIMACIONES ---');
+                    if (gltf.animations && gltf.animations.length > 0) {
+                        console.log('Animaciones encontradas:', gltf.animations.length);
+                        gltf.animations.forEach((animation, index) => {
+                            console.log(`Animación ${index}:`, {
+                                nombre: animation.name,
+                                duración: animation.duration,
+                                tracks: animation.tracks.length,
+                                uuid: animation.uuid
+                            });
+                        });
+                    } else {
+                        console.log('No se encontraron animaciones');
+                    }
+                    
+                    // Cámaras
+                    console.log('\n--- CÁMARAS ---');
+                    if (gltf.cameras && gltf.cameras.length > 0) {
+                        console.log('Cámaras encontradas:', gltf.cameras);
+                    } else {
+                        console.log('No se encontraron cámaras');
+                    }
+                    
+                    // Información de la escena completa
+                    console.log('\n--- INFORMACIÓN DE LA ESCENA ---');
+                    console.log('UserData:', gltf.userData);
+                    console.log('Parser:', gltf.parser);
+                    
+                    // Bounding box
+                    const box = new THREE.Box3().setFromObject(model);
+                    const size = box.getSize(new THREE.Vector3());
+                    const center = box.getCenter(new THREE.Vector3());
+                    
+                    console.log('\n--- DIMENSIONES ---');
+                    console.log('Bounding Box:', box);
+                    console.log('Tamaño:', size);
+                    console.log('Centro:', center);
+                    console.log('Tamaño X:', size.x);
+                    console.log('Tamaño Y:', size.y);
+                    console.log('Tamaño Z:', size.z);
+                    
+                    // ===== FIN DEL LOGGING =====
+                    
+                    // Centrar el modelo
+                    model.position.sub(center);
+                    
+                    // Guardar el centro del modelo para las rotaciones
+                    modelCenter.copy(model.position);
+                    
+                    // Escalar el modelo para que se vea bien
+                    const maxDimension = Math.max(size.x, size.y, size.z);
+                    const scaleFactor = 2 / maxDimension;
+                    model.scale.setScalar(scaleFactor);
+                    
+                    // Configurar sombras
+                    model.traverse((child) => {
+                        if (child.isMesh) {
+                            child.castShadow = true;
+                            child.receiveShadow = true;
+                        }
+                    });
+                    
+                    // Agregar el modelo a la escena
+                    scene.add(model);
+                    
+                    // Ajustar la cámara
+                    const distance = maxDimension * 2;
+                    camera.position.set(distance, distance, distance);
+                    camera.lookAt(0, 0, 0);
+                    controls.update();
+                    
+                    // Ocultar mensaje de carga
+                    document.getElementById('loading').style.display = 'none';
+                    
+                    console.log('¡Modelo cargado exitosamente y centrado!');
+                },
+                function (progress) {
+                    console.log('Progreso de carga:', (progress.loaded / progress.total * 100) + '%');
+                },
+                function (error) {
+                    console.error('Error al cargar el modelo:', error);
+                    document.getElementById('loading').textContent = 'Error al cargar el modelo';
+                }
+            );
+        }
+
+        // Función de redimensionamiento
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // Función para manejar el movimiento del mouse
+        function onMouseMove(event) {
+            // Convertir posición del mouse a coordenadas normalizadas (-1 a +1)
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+
+            if (model) {
+                // Crear un raycaster para detectar la distancia al modelo
+                const raycaster = new THREE.Raycaster();
+                raycaster.setFromCamera(mouse, camera);
+
+                // Obtener la posición del modelo en coordenadas de pantalla
+                const modelScreenPosition = modelCenter.clone();
+                modelScreenPosition.project(camera);
+
+                // Calcular distancia del cursor al centro del modelo en pantalla
+                const distance = Math.sqrt(
+                    Math.pow(mouse.x - modelScreenPosition.x, 2) + 
+                    Math.pow(mouse.y - modelScreenPosition.y, 2)
+                );
+
+                // Zona de influencia (radio en coordenadas normalizadas)
+                const influenceRadius = 5;
+                
+                if (distance < influenceRadius) {
+                    isNearModel = true;
+                    
+                    // Calcular intensidad basada en la distancia (más cerca = más intenso)
+                    const intensity = 1 - (distance / influenceRadius);
+                    
+                    // Calcular rotación objetivo basada en la posición del mouse relativa al modelo
+                    const deltaX = mouse.x - modelScreenPosition.x;
+                    const deltaY = mouse.y - modelScreenPosition.y;
+                    
+                    // Convertir a rotaciones (con límites)
+                    const maxRotation = Math.PI * 0.3; // 54 grados máximo
+                    targetRotation.y = deltaX * maxRotation * intensity;
+                    targetRotation.x = deltaY * maxRotation * intensity;
+                } else {
+                    isNearModel = false;
+                    // Volver a rotación neutral cuando no está cerca
+                    targetRotation.x = 0;
+                    targetRotation.y = 0;
+                }
+            }
+        }
+
+        // Función para actualizar la rotación del modelo suavemente
+        function updateModelRotation() {
+            if (model) {
+                // Interpolación suave hacia la rotación objetivo
+                const lerpFactor = 0.05;
+                
+                currentRotation.x = THREE.MathUtils.lerp(currentRotation.x, targetRotation.x, lerpFactor);
+                currentRotation.y = THREE.MathUtils.lerp(currentRotation.y, targetRotation.y, lerpFactor);
+                
+                // Aplicar la rotación al modelo
+                model.rotation.x = currentRotation.x;
+                model.rotation.y = currentRotation.y;
+            }
+        }
+
+        // Loop de animación
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            updateModelRotation(); // Actualizar rotación del modelo
+            renderer.render(scene, camera);
+        }
+
+        // Inicializar todo
+        init();
+        animate();
+
+        // Hacer el modelo disponible globalmente para debugging
+        window.getModel = () => model;
+        window.getScene = () => scene;
+        window.getCamera = () => camera;
+    </script>
+</body>
+</html>
